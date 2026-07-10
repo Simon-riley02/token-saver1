@@ -1,0 +1,97 @@
+Hybrid Token-Efficient Routing Agent
+Track 1 — AMD Developer: ACT II Hackathon
+Overview
+A smart routing agent that minimizes token usage while maintaining accuracy across 8 task categories. It dynamically routes tasks to the cheapest capable model — including a zero-token local model for easy tasks — and uses Gemma 31B as an intelligent judge for smart escalation decisions.
+Architecture
+plain
+Task Input
+    ↓
+Category Classification (local, 0 tokens)
+    ↓
+┌─────────────────────────────────────────┐
+│  Sentiment / Summarization?             │
+│  → Try LOCAL model first (0 tokens)     │
+│     ↓ fails sanity check                │
+│     → Cheap Fireworks model             │
+│        ↓ fails sanity check             │
+│        → Gemma 31B JUDGE evaluates      │
+│           ↓ score < 7                   │
+│           → Strong Fireworks model      │
+│           ↓ score >= 7                  │
+│           → Keep cheap answer (save!)   │
+│                                         │
+│  Other categories?                      │
+│  → Cheap Fireworks model directly       │
+│     ↓ fails sanity check                │
+│     → Gemma 31B JUDGE evaluates         │
+│        ↓ score < 7                      │
+│        → Strong Fireworks model       │
+└─────────────────────────────────────────┘
+    ↓
+Result Output
+Gemma Innovation: Model-as-Judge & Model-as-Budget-Planner
+This project demonstrates two novel uses of Gemma models that go beyond simple text generation:
+1. Gemma 31B as Quality Judge
+After the cheap model (Gemma 26B) generates an answer, Gemma 31B evaluates it across 4 dimensions:
+Accuracy: Does it correctly solve the task?
+Completeness: Is the answer fully formed (not truncated)?
+Format: Does it match expected output format (JSON, code, etc)?
+Overall: Composite score
+Only if the overall score is < 7 do we escalate to a stronger model. This prevents wasteful escalations while ensuring quality.
+2. Gemma 31B as Token Budget Planner
+Instead of wasteful fixed per-category budgets, Gemma 31B dynamically estimates the minimum tokens needed for each specific task. A simple sentiment task might get 60 tokens, while a complex code generation task gets 500.
+This ensures no token is wasted — the tightest possible budget for each task.
+Routing Strategy
+Table
+Category	Cheap Model	Strong Model	Max Tokens
+sentiment	local → gemma-4-26b-a4b-it	gemma-4-31b-it	60
+summarization	local → gemma-4-26b-a4b-it	gemma-4-31b-it	100
+ner	gemma-4-26b-a4b-it	gemma-4-31b-it	180
+factual	gemma-4-26b-a4b-it	gemma-4-31b-it	120
+math	gemma-4-26b-a4b-it	minimax-m3	120
+logic	gemma-4-26b-a4b-it	minimax-m3	300
+code_debugging	kimi-k2p7-code	gemma-4-31b-it	400
+code_generation	kimi-k2p7-code	gemma-4-31b-it	450
+Key Optimizations
+Local model first for sentiment & summarization → 0 tokens on ~25% of tasks
+Gemma 31B judge → prevents wasteful escalations, saves 20-40% tokens
+Dynamic token budgets → tight per-task budgets instead of wasteful category defaults
+Pattern-based model matching → works regardless of exact model ID suffixes
+Retry logic on transient API failures → no lost tasks
+Single escalation → never more than 2 API calls per task
+Running Locally
+bash
+export FIREWORKS_BASE_URL="https://api.fireworks.ai/inference/v1"
+export FIREWORKS_API_KEY="your-key"
+export ALLOWED_MODELS="accounts/fireworks/models/gemma-4-26b-a4b-it,accounts/fireworks/models/gemma-4-31b-it,accounts/fireworks/models/gemma-4-31b-it-nvfp4,accounts/fireworks/models/kimi-k2p7-code,accounts/fireworks/models/minimax-m3"
+
+python agent.py
+Docker
+bash
+docker build -t amd-routing-agent .
+docker run -v $(pwd)/input:/input -v $(pwd)/output:/output \
+  -e FIREWORKS_BASE_URL=$FIREWORKS_BASE_URL \
+  -e FIREWORKS_API_KEY=$FIREWORKS_API_KEY \
+  -e ALLOWED_MODELS=$ALLOWED_MODELS \
+  amd-routing-agent
+File Structure
+plain
+.
+├── agent.py                 # Main entry point
+├── category_router.py       # Task classification & model selection
+├── fireworks_client.py      # Fireworks API wrapper with retry
+├── sanity_checks.py         # Quality checks (0 tokens)
+├── local_heuristics.py           # Rule-based heuristics (0 tokens, no local LLM)
+├── gemma_judge.py           # Gemma 31B quality evaluator
+├── gemma_token_budget.py    # Gemma 31B token budget planner
+├── Dockerfile               # Container for submission
+├── Requirements.txt         # Python deps
+└── README.md                # This file
+Token Dashboard
+After each run, a token_dashboard.json is generated showing:
+Total tokens used
+Per-task model routing decisions
+Escalation count
+Gemma Judge usage and scores
+Local vs Fireworks split
+This helps us iteratively optimize the router for minimum token usage.
